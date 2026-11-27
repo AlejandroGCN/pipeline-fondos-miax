@@ -18,7 +18,12 @@ from datetime import datetime
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError
 
-BUCKET_POR_DEFECTO = "curso-miax-pipeline-fondos"
+import os
+
+BUCKET_POR_DEFECTO = os.getenv(
+    "S3_BUCKET",
+    "miax14-pipeline-fondos"
+)
 PREFIJO_POR_DEFECTO = "bestinver"
 
 CARPETA_DESCARGA = "download"

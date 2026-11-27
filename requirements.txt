@@ -8,3 +8,4 @@ onnxruntime
 requests
 lxml
 boto3[crt]
+pypdf
