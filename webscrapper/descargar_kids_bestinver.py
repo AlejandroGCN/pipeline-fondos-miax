@@ -38,8 +38,13 @@ from common import almacenamiento_s3 as alm  # noqa: E402
 
 BASE_URL = "https://www.bestinver.es/fondos-de-inversion/"
 
-XPATH_LISTA_FONDOS = "/html/body/div[1]/footer/div[2]/div/div[1]/div/ul"
-XPATH_LISTA_DOCUMENTOS = "/html/body/div[1]/div/main/section[4]/div[1]/div[2]/ul"
+XPATH_LISTA_FONDOS = (
+    "//footer//a[contains(@href, '/fondos-de-inversion/')]"
+)
+
+XPATH_LISTA_DOCUMENTOS = (
+    "//main//a[contains(@href, '.pdf')]"
+)
 
 # Texto del enlace (normalizado) -> sufijo del fichero descargado
 DOCUMENTOS_OBJETIVO = {
@@ -63,54 +68,81 @@ def normalizar(texto: str) -> str:
     return re.sub(r"\s+", " ", texto).strip().lower()
 
 
-def obtener_arbol(session: requests.Session, url: str) -> html.HtmlElement:
+def obtener_arbol(
+    session: requests.Session,
+    url: str
+) -> html.HtmlElement:
+
     resp = session.get(url, timeout=30)
     resp.raise_for_status()
-    return html.fromstring(resp.content)
+
+    parser = html.HTMLParser(encoding="utf-8")
+
+    return html.fromstring(resp.content, parser=parser)
 
 
-def obtener_fondos(session: requests.Session) -> list[tuple[str, str]]:
-    """Devuelve [(nombre, url)] de los fondos listados en el footer."""
+
+def obtener_fondos(
+    session: requests.Session
+) -> list[tuple[str, str]]:
+    """Devuelve [(nombre, url)] de los fondos listados."""
+
     arbol = obtener_arbol(session, BASE_URL)
-    listas = arbol.xpath(XPATH_LISTA_FONDOS)
-    if listas:
-        enlaces = listas[0].xpath(".//a[@href]")
-    else:
-        # Respaldo por si cambia la maquetación: enlaces del footer a /fondos-de-inversion/<slug>/
-        print("[aviso] XPath de la lista de fondos no encontrado, usando respaldo.")
-        enlaces = arbol.xpath("//footer//a[contains(@href, '/fondos-de-inversion/')]")
+    enlaces = arbol.xpath(XPATH_LISTA_FONDOS)
+
+    if not enlaces:
+        print("[aviso] No se encontraron enlaces a fondos en el footer.")
+        enlaces = arbol.xpath(
+            "//a[contains(@href, '/fondos-de-inversion/')]"
+        )
 
     fondos, vistos = [], set()
+
     for a in enlaces:
         url = urljoin(BASE_URL, a.get("href"))
         nombre = " ".join(a.text_content().split())
-        # Solo páginas concretas de fondo (/fondos-de-inversion/<slug>/)
-        partes = [p for p in urlparse(url).path.split("/") if p]
+
+        partes = [
+            p for p in urlparse(url).path.split("/") if p
+        ]
+
         if len(partes) != 2 or partes[0] != "fondos-de-inversion":
             continue
+
         if url not in vistos:
             vistos.add(url)
             fondos.append((nombre, url))
+
     return fondos
 
 
-def obtener_documentos(session: requests.Session, url_fondo: str) -> dict[str, str]:
-    """Devuelve {sufijo: url_pdf} con los documentos objetivo del fondo."""
+
+def obtener_documentos(
+    session: requests.Session,
+    url_fondo: str
+) -> dict[str, str]:
+    """Devuelve {sufijo: url_pdf} con los documentos objetivo."""
+
     arbol = obtener_arbol(session, url_fondo)
-    listas = arbol.xpath(XPATH_LISTA_DOCUMENTOS)
-    if listas:
-        enlaces = listas[0].xpath(".//a[@href]")
-    else:
-        # Respaldo: cualquier enlace a PDF de la página
-        print("    [aviso] XPath de documentos no encontrado, usando respaldo.")
-        enlaces = arbol.xpath("//main//a[contains(@href, '.pdf')]")
+    enlaces = arbol.xpath(XPATH_LISTA_DOCUMENTOS)
+
+    if not enlaces:
+        print("    [aviso] Buscando PDF en toda la pagina.")
+        enlaces = arbol.xpath(
+            "//a[contains(@href, '.pdf')]"
+        )
 
     encontrados = {}
+
     for a in enlaces:
         texto = normalizar(a.text_content())
+
         for objetivo, sufijo in DOCUMENTOS_OBJETIVO.items():
             if texto == objetivo and sufijo not in encontrados:
-                encontrados[sufijo] = urljoin(url_fondo, a.get("href"))
+                encontrados[sufijo] = urljoin(
+                    url_fondo, a.get("href")
+                )
+
     return encontrados
 
 
