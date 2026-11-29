@@ -51,9 +51,11 @@ resource "aws_iam_role" "scheduler" {
 
 data "aws_iam_policy_document" "scheduler" {
   statement {
-    sid       = "LanzarPipeline"
-    actions   = ["states:StartExecution"]
-    resources = [aws_sfn_state_machine.pipeline.arn]
+    sid     = "LanzarPipeline"
+    actions = ["states:StartExecution"]
+    resources = [
+      "arn:aws:states:${var.region}:${local.cuenta}:stateMachine:pipeline-fondos"
+    ]
   }
 }
 

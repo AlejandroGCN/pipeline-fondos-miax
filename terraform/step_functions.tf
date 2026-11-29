@@ -106,7 +106,10 @@ data "aws_iam_policy_document" "step_functions" {
     sid     = "InvocarEtapas"
     actions = ["lambda:InvokeFunction"]
     resources = flatten([
-      for funcion in aws_lambda_function.etapa : [funcion.arn, "${funcion.arn}:*"]
+      for etapa in values(local.etapas) : [
+        "arn:aws:lambda:${var.region}:${local.cuenta}:function:${etapa.funcion}",
+        "arn:aws:lambda:${var.region}:${local.cuenta}:function:${etapa.funcion}:*"
+      ]
     ])
   }
 }
