@@ -34,8 +34,13 @@ data "aws_iam_policy_document" "despliegue" {
 
   # Configuración del bucket de datos (no sus objetos)
   statement {
-    sid       = "BucketDatos"
-    actions   = ["s3:Get*", "s3:List*", "s3:PutBucket*", "s3:PutEncryptionConfiguration", "s3:PutLifecycleConfiguration"]
+    sid = "BucketDatos"
+
+    actions = [
+      "s3:Get*",
+      "s3:List*",
+    ]
+
     resources = [aws_s3_bucket.datos.arn]
   }
 
@@ -91,11 +96,36 @@ data "aws_iam_policy_document" "despliegue" {
 
   # Roles y políticas del pipeline (todos empiezan por pipeline-fondos-)
   statement {
-    sid     = "IamPipeline"
-    actions = ["iam:*"]
+    sid = "IamPipelineLectura"
+
+    actions = [
+      "iam:GetRole",
+      "iam:GetRolePolicy",
+      "iam:ListRolePolicies",
+      "iam:ListAttachedRolePolicies",
+      "iam:ListRoleTags",
+      "iam:ListInstanceProfilesForRole",
+    ]
+
     resources = [
       "arn:aws:iam::${local.cuenta}:role/pipeline-fondos-*",
     ]
+  }
+
+  statement {
+    sid     = "IamPipelinePassRole"
+    actions = ["iam:PassRole"]
+
+    resources = [
+      for etapa in values(local.etapas) :
+      "arn:aws:iam::${local.cuenta}:role/${etapa.funcion}-lambda"
+    ]
+
+    condition {
+      test     = "StringEquals"
+      variable = "iam:PassedToService"
+      values   = ["lambda.amazonaws.com"]
+    }
   }
 
   # Para leer el rol de despliegue y mantener esta misma política asociada
@@ -126,6 +156,25 @@ data "aws_iam_policy_document" "despliegue" {
     resources = [
       "arn:aws:iam::${local.cuenta}:policy/pipeline-fondos-despliegue",
     ]
+  }
+
+  statement {
+    sid     = "IamOrquestacionPassRole"
+    actions = ["iam:PassRole"]
+
+    resources = [
+      "arn:aws:iam::${local.cuenta}:role/pipeline-fondos-step-functions",
+      "arn:aws:iam::${local.cuenta}:role/pipeline-fondos-scheduler",
+    ]
+
+    condition {
+      test     = "StringEquals"
+      variable = "iam:PassedToService"
+      values = [
+        "states.amazonaws.com",
+        "scheduler.amazonaws.com",
+      ]
+    }
   }
 }
 
