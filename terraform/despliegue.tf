@@ -89,6 +89,18 @@ data "aws_iam_policy_document" "despliegue" {
   }
 
   statement {
+    sid       = "StepFunctionsValidacion"
+    actions   = ["states:ValidateStateMachineDefinition"]
+    resources = ["*"]
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:RequestedRegion"
+      values   = [var.region]
+    }
+  }
+
+  statement {
     sid       = "Scheduler"
     actions   = ["scheduler:*"]
     resources = ["arn:aws:scheduler:${var.region}:${local.cuenta}:schedule/default/descarga-bestinver-fondos"]
