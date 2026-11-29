@@ -11,6 +11,12 @@ name: Deploy
 
 on:
   workflow_dispatch:
+    inputs:
+      desplegar_infraestructura:
+        description: "Desplegar Lambda y Step Functions"
+        required: true
+        type: boolean
+        default: false
 
 env:
   AWS_REGION: eu-west-3
@@ -114,7 +120,9 @@ jobs:
     needs: [preparar, construir]
     # Se ejecuta aunque no haya imágenes que construir, pero no si ha fallado alguna
     if: >-
-      always() && needs.preparar.result == 'success' &&
+      always() &&
+      inputs.desplegar_infraestructura &&
+      needs.preparar.result == 'success' &&
       (needs.construir.result == 'success' || needs.construir.result == 'skipped')
     runs-on: ubuntu-latest
     defaults:
