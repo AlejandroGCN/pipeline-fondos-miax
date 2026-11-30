@@ -16,11 +16,33 @@ locals {
     BackoffRate     = 2
   }]
 
+
   definicion_pipeline = {
-    Comment       = "Pipeline de fondos: descarga -> Markdown -> extraccion de los KID"
+    Comment       = "Pipeline de fondos con reutilizacion y control de errores"
     QueryLanguage = "JSONata"
-    StartAt       = "Descarga"
+    StartAt       = "SeleccionarModo"
+
     States = {
+
+      SeleccionarModo = {
+        Type = "Choice"
+        Choices = [
+          {
+            Condition = "{% $not($exists($states.input.modo)) or $states.input.modo = 'completo' %}"
+            Next      = "Descarga"
+          },
+          {
+            Condition = "{% $states.input.modo = 'desde_pdf' %}"
+            Next      = "ValidarEntradaPDF"
+          },
+          {
+            Condition = "{% $states.input.modo = 'desde_markdown' %}"
+            Next      = "ValidarEntradaMarkdown"
+          }
+        ]
+        Default = "ErrorEntrada"
+      }
+
       Descarga = {
         Type     = "Task"
         Resource = "arn:aws:states:::lambda:invoke"
@@ -30,51 +52,149 @@ locals {
         }
         Output = "{% $states.result.Payload %}"
         Retry  = local.reintentos_lambda
-        Next   = "Markdown"
+        Next   = "ValidarDescarga"
+      }
+
+      ValidarDescarga = {
+        Type = "Choice"
+        Choices = [
+          {
+            Condition = "{% $count($states.input.fallos) > 0 %}"
+            Next      = "ErrorDescarga"
+          }
+        ]
+        Default = "SeleccionarKID"
+      }
+
+      SeleccionarKID = {
+        Type   = "Pass"
+        Output = "{% $merge([$states.input, {'claves': $filter($states.input.claves, function($v){$substring($v, -$length('_datos_fundamentales.pdf')) = '_datos_fundamentales.pdf'})}]) %}"
+        Next   = "ValidarEntradaPDF"
+      }
+
+      ValidarEntradaPDF = {
+        Type = "Choice"
+        Choices = [
+          {
+            Condition = "{% $type($states.input.claves) = 'array' and $count($states.input.claves) > 0 and $type($states.input.bucket) = 'string' and $type($states.input.prefijo) = 'string' and $type($states.input.fecha) = 'string' %}"
+            Next      = "Markdown"
+          }
+        ]
+        Default = "ErrorEntrada"
       }
 
       Markdown = {
         Type           = "Map"
         Items          = "{% $states.input.claves %}"
         MaxConcurrency = var.pdfs_en_paralelo
+
         ItemSelector = {
-          bucket  = "{% $states.input.bucket %}"
-          prefijo = "{% $states.input.prefijo %}"
-          fecha   = "{% $states.input.fecha %}"
-          claves  = "{% [$states.context.Map.Item.Value] %}"
+          bucket       = "{% $states.input.bucket %}"
+          prefijo      = "{% $states.input.prefijo %}"
+          fecha        = "{% $states.input.fecha %}"
+          claves       = "{% [$states.context.Map.Item.Value] %}"
+          sobrescribir = false
         }
+
         ItemProcessor = {
           ProcessorConfig = { Mode = "INLINE" }
           StartAt         = "ConvertirPdf"
+
           States = {
             ConvertirPdf = {
               Type     = "Task"
               Resource = "arn:aws:states:::lambda:invoke"
+
               Arguments = {
                 FunctionName = aws_lambda_function.etapa["pdf_markdown"].arn
                 Payload      = "{% $states.input %}"
               }
+
               Output = "{% $states.result.Payload %}"
               Retry  = local.reintentos_lambda
               End    = true
             }
           }
         }
-        # Junta los resúmenes de cada PDF en un único evento para la etapa 3
-        Output = "{% {'bucket': $states.input.bucket, 'prefijo': $states.input.prefijo, 'fecha': $states.input.fecha, 'claves': [$states.result.claves], 'fallos': [$states.result.fallos]} %}"
-        Next   = "Extraccion"
+
+        Output = "{% {'bucket': $states.input.bucket, 'prefijo': $states.input.prefijo, 'fecha': $states.input.fecha, 'claves': $reduce($states.result, function($a,$v){$append($a,$v.claves)}, []), 'fallos': $reduce($states.result, function($a,$v){$append($a,$v.fallos)}, [])} %}"
+
+        Next = "ValidarConversion"
+      }
+
+      ValidarConversion = {
+        Type = "Choice"
+        Choices = [
+          {
+            Condition = "{% $count($states.input.fallos) > 0 %}"
+            Next      = "ErrorConversion"
+          }
+        ]
+        Default = "ValidarEntradaMarkdown"
+      }
+
+      ValidarEntradaMarkdown = {
+        Type = "Choice"
+        Choices = [
+          {
+            Condition = "{% $type($states.input.claves) = 'array' and $count($states.input.claves) > 0 and $type($states.input.bucket) = 'string' and $type($states.input.prefijo) = 'string' and $type($states.input.fecha) = 'string' %}"
+            Next      = "Extraccion"
+          }
+        ]
+        Default = "ErrorEntrada"
       }
 
       Extraccion = {
         Type     = "Task"
         Resource = "arn:aws:states:::lambda:invoke"
+
         Arguments = {
           FunctionName = aws_lambda_function.etapa["structured_output"].arn
-          Payload      = "{% $states.input %}"
+          Payload      = "{% $merge([$states.input, {'sobrescribir': false}]) %}"
         }
+
         Output = "{% $states.result.Payload %}"
         Retry  = local.reintentos_lambda
-        End    = true
+        Next   = "ValidarExtraccion"
+      }
+
+      ValidarExtraccion = {
+        Type = "Choice"
+        Choices = [
+          {
+            Condition = "{% $count($states.input.fallos) > 0 or $count($states.input.claves) = 0 %}"
+            Next      = "ErrorExtraccion"
+          }
+        ]
+        Default = "PipelineCorrecto"
+      }
+
+      PipelineCorrecto = {
+        Type = "Succeed"
+      }
+
+      ErrorEntrada = {
+        Type  = "Fail"
+        Error = "EntradaInvalida"
+        Cause = "Modo incorrecto o ausencia de bucket, prefijo, fecha o claves."
+      }
+
+      ErrorDescarga = {
+        Type  = "Fail"
+        Error = "DescargaIncompleta"
+        Cause = "Se han registrado fallos durante la descarga documental."
+      }
+
+      ErrorConversion = {
+        Type  = "Fail"
+        Error = "ConversionIncompleta"
+        Cause = "Se han registrado fallos durante la conversion a Markdown."
+      }
+
+      ErrorExtraccion = {
+        Type  = "Fail"
+        Error = "ExtraccionIncompleta"
+        Cause = "Se han registrado fallos durante la extraccion de los KID."
       }
     }
   }
