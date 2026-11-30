@@ -26,4 +26,5 @@ def handler(event, context):
         fondos=event.get("fondos"),
         todos=bool(event.get("todos", False)),
         claves=event.get("claves"),
+        sobrescribir=event.get("sobrescribir", False),
     )

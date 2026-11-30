@@ -134,6 +134,7 @@ def extraer_kids(
     fondos: list[str] | None = None,
     todos: bool = False,
     claves: list[str] | None = None,
+    sobrescribir: bool = False,
 ) -> dict:
     """Extrae los datos de los KID en Markdown de markdown/<prefijo>/<fecha>/ y sube los JSON a extraction/.
 
@@ -173,10 +174,9 @@ def extraer_kids(
             "Genéralo antes con: python pdf_markdown/pdf_a_markdown.py"
         )
 
-    model = ChatBedrockConverse(model=MODELO, region_name=REGION_BEDROCK)
-    model_with_structure = model.with_structured_output(DatosKID, method="json_schema")
+    model_with_structure = None
 
-    extraidos, fallos = [], []
+    extraidos, omitidos, fallos = [], [], []
     for i, clave_md in enumerate(claves_md, 1):
         nombre = PurePosixPath(clave_md).name
         clave_json = f"{destino}/{PurePosixPath(clave_md).stem}.json"
@@ -184,6 +184,17 @@ def extraer_kids(
         try:
             if not alm.existe(s3, bucket, clave_md):
                 raise FileNotFoundError(f"no existe s3://{bucket}/{clave_md}")
+            if not sobrescribir and alm.existe(s3, bucket, clave_json):
+                print("    OMITIDO: JSON existente")
+                omitidos.append(clave_json)
+                continue
+
+            if model_with_structure is None:
+                model = ChatBedrockConverse(model=MODELO, region_name=REGION_BEDROCK)
+                model_with_structure = model.with_structured_output(
+                    DatosKID, method="json_schema"
+                )
+
             texto = alm.leer(s3, bucket, clave_md).decode("utf-8")
             datos = extraer(model_with_structure, texto)
             verificacion = verificar_evidencias(datos, texto)
@@ -209,12 +220,16 @@ def extraer_kids(
 
     print("\nResumen:")
     print(f"  Extraídos y subidos: {len(extraidos)}")
+    print(f"  Omitidos (ya existian): {len(omitidos)}")
     print(f"  Fallos: {len(fallos)}")
     for fallo in fallos:
         print(f"    - {fallo['fichero']}: {fallo['error']}")
     return {
         "bucket": bucket, "prefijo": prefijo, "fecha": fecha, "origen": origen, "destino": destino,
-        "claves": extraidos, "fallos": fallos,
+        "claves": sorted(set(extraidos + omitidos)),
+        "extraidos": extraidos,
+        "omitidos": omitidos,
+        "fallos": fallos,
     }
 
 
@@ -232,12 +247,20 @@ def main() -> int:
         "--fecha", type=alm.fecha_valida,
         help="Carpeta de fecha AAAAMMDD (por defecto, la más reciente en markdown/)",
     )
+    parser.add_argument(
+        "--sobrescribir", action="store_true",
+        help="Regenera los JSON existentes en S3",
+    )
     args = parser.parse_args()
     if args.claves and (args.fondos or args.todos):
         parser.error("indica --claves o fondos/--todos, no los dos")
 
     try:
-        resumen = extraer_kids(args.bucket, args.prefijo, args.fecha, args.fondos, args.todos, args.claves)
+        resumen = extraer_kids(
+            args.bucket, args.prefijo, args.fecha,
+            args.fondos, args.todos, args.claves,
+            sobrescribir=args.sobrescribir,
+        )
     except alm.ErrorEtapa as e:
         print(f"[error] {e}")
         return 1
